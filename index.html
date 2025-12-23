@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Stroop Party Pro Final</title>
+<style>
+  :root { --bg: #000; --fg: #fff; --red: #ff3b30; --blue: #007aff; --green: #4cd964; --dark: #1c1c1e; }
+  * { box-sizing: border-box; -webkit-user-select: none; }
+  body, html { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font-family: sans-serif; overflow: hidden; }
+
+  /* 畫面切換 */
+  .screen { display: none; height: 100vh; width: 100vw; flex-direction: column; align-items: center; justify-content: center; position: relative; }
+  .active { display: flex !important; }
+
+  /* 選單設計 */
+  .menu-card { background: var(--dark); padding: 40px; border-radius: 30px; display: flex; flex-direction: column; align-items: center; border: 2px solid #333; }
+  .menu-btn { width: 320px; padding: 20px; margin: 10px; border: none; background: #3a3a3c; color: white; font-size: 24px; border-radius: 15px; font-weight: bold; cursor: pointer; }
+  .menu-btn.primary { background: var(--blue); }
+  .setting-group { display: flex; gap: 10px; margin-bottom: 30px; }
+  .setting-btn { padding: 10px 20px; background: #3a3a3c; border: none; color: #fff; border-radius: 10px; cursor: pointer; }
+  .setting-btn.active { background: var(--green); color: #000; font-weight: bold; }
+
+  /* 文字比例 */
+  .word { font-weight: 900; line-height: 1; text-shadow: 0 10px 40px rgba(0,0,0,0.8); pointer-events: none; text-align: center; }
+  .single-word { font-size: min(45vw, 75vh); }
+  
+  .vs-container { display: flex; width: 100%; height: 100%; flex-direction: row; }
+  .vs-side { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; cursor: pointer; }
+  .vs-word { font-size: min(25vw, 45vh); width: 100%; }
+  .vs-score { position: absolute; top: 5%; font-size: 10vh; opacity: 0.2; font-weight: bold; pointer-events: none; }
+  
+  .out-label { position: absolute; font-size: 15vw; color: var(--red); font-weight: 900; transform: rotate(-15deg); display: none; z-index: 10; pointer-events: none; }
+  .lost { background: #300000 !important; }
+  .lost .out-label { display: block; }
+  .lost .vs-word { opacity: 0.1; filter: blur(10px); }
+
+  .footer { position: absolute; bottom: 0; width: 100%; height: 15px; background: #222; }
+  .prog-bar { height: 100%; width: 0%; background: var(--red); }
+  #overlay { display: none; position: absolute; inset: 0; background: rgba(0,0,0,0.95); z-index: 100; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; text-align: center; }
+</style>
+</head>
+<body>
+
+<div id="screen-menu" class="screen active">
+  <div class="menu-card">
+    <h1 style="color:var(--green); font-size: 48px; margin:0 0 10px 0;">STROOP PARTY</h1>
+    <div class="setting-group">
+      <button class="setting-btn" onclick="setSpd(2000, this)">2.0s</button>
+      <button class="setting-btn active" onclick="setSpd(1500, this)">1.5s</button>
+      <button class="setting-btn" onclick="setSpd(1100, this)">1.1s</button>
+    </div>
+    <button class="menu-btn primary" onclick="launch('warmup')">暖身賽</button>
+    <button class="menu-btn" onclick="launch('speed')">極速加速</button>
+    <button class="menu-btn" onclick="launch('vs')">雙人對戰</button>
+  </div>
+</div>
+
+<div id="screen-single" class="screen" onclick="triggerEnd()">
+  <div id="single-word" class="word single-word"></div>
+  <div class="footer"><div id="prog-single" class="prog-bar"></div></div>
+</div>
+
+<div id="screen-vs" class="screen">
+  <div class="vs-container">
+    <div class="vs-side" id="p1-area" onclick="handleFail(1)">
+      <div class="vs-score" id="s1">0</div>
+      <div class="out-label">OUT</div>
+      <div id="p1-word" class="word vs-word"></div>
+    </div>
+    <div style="width:2px; background:#222;"></div>
+    <div class="vs-side" id="p2-area" onclick="handleFail(2)">
+      <div class="vs-score" id="s2">0</div>
+      <div class="out-label">OUT</div>
+      <div id="p2-word" class="word vs-word"></div>
+    </div>
+  </div>
+  <div class="footer"><div id="prog-vs" class="prog-bar"></div></div>
+</div>
+
+<div id="overlay" onclick="resetApp()">
+  <div id="res-txt" style="font-size: 48px; line-height: 1.5;"></div>
+  <p style="color:var(--blue); font-size:24px; margin-top:50px; font-weight:bold;">點擊回首頁</p>
+</div>
+
+<script>
+const DATA = [{n:"紅",c:"#FF3B30"},{n:"綠",c:"#4CD964"},{n:"藍",c:"#007AFF"},{n:"黃",c:"#FFCC00"},{n:"紫",c:"#AF52DE"},{n:"白",c:"#FFFFFF"}];
+let mode='', speed=1500, state='IDLE', timers=[], counts=[0,0], actives=[true,true], startT=0;
+const LIMIT = 30000;
+
+let aCtx = null;
+function playTone(freq, type, duration, vol=0.1) {
+  if(!aCtx) aCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const osc = aCtx.createOscillator();
+  const gain = aCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, aCtx.currentTime);
+  gain.gain.setValueAtTime(vol, aCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, aCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(aCtx.destination);
+  osc.start();
+  osc.stop(aCtx.currentTime + duration);
+}
+
+function setSpd(s, btn) {
+  speed = s;
+  document.querySelectorAll('.setting-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+function getStroop() {
+  const c = DATA[Math.floor(Math.random()*DATA.length)];
+  let t = DATA[Math.floor(Math.random()*DATA.length)];
+  while(t.n === c.n) t = DATA[Math.floor(Math.random()*DATA.length)];
+  return { text: t.n, color: c.c };
+}
+
+async function launch(m) {
+  if(!aCtx) aCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if(aCtx.state === 'suspended') aCtx.resume();
+  mode = m; state = 'WAIT'; counts = [0,0]; actives = [true,true];
+  timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers = [];
+  
+  document.getElementById('p1-area').className = 'vs-side';
+  document.getElementById('p2-area').className = 'vs-side';
+  document.getElementById('s1').textContent = '0';
+  document.getElementById('s2').textContent = '0';
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(m==='vs'?'screen-vs':'screen-single').classList.add('active');
+
+  for(let i=3; i>0; i--) {
+    if(m!=='vs') { 
+        document.getElementById('single-word').textContent = i; 
+        document.getElementById('single-word').style.color = '#fff'; 
+    }
+    playTone(600, 'sine', 0.1);
+    await new Promise(r => setTimeout(r, 800));
+  }
+  
+  state = 'LIVE'; playTone(880, 'sine', 0.4); startT = Date.now();
+  if(m==='vs') { loop(1); loop(2); } else { loop(0); }
+  
+  const pBar = document.getElementById(m==='vs'?'prog-vs':'prog-single');
+  const barInt = setInterval(() => {
+    const elap = Date.now() - startT;
+    pBar.style.width = Math.min(100, (elap/LIMIT*100)) + '%';
+    if(elap >= LIMIT) triggerEnd();
+  }, 50);
+  timers.push(barInt);
+}
+
+function loop(p) {
+  const el = p===0 ? document.getElementById('single-word') : document.getElementById(`p${p}-word`);
+  let curSpd = speed;
+  const tick = () => {
+    if(state !== 'LIVE' || (p > 0 && !actives[p-1])) return;
+    const res = getStroop();
+    el.textContent = res.text; el.style.color = res.color;
+    if(p===0 || p===1) counts[0]++; else counts[1]++;
+    if(p>0) document.getElementById(`s${p}`).textContent = (p===1?counts[0]:counts[1]);
+    playTone(400, 'triangle', 0.1, 0.05);
+    if(mode === 'speed' && curSpd > 500) curSpd -= 40;
+    timers.push(setTimeout(tick, curSpd));
+  };
+  tick();
+}
+
+function handleFail(p) {
+  if(state !== 'LIVE' || mode !== 'vs') return;
+  actives[p-1] = false;
+  document.getElementById(`p${p}-area`).classList.add('lost');
+  playTone(200, 'square', 0.3, 0.1);
+  if(!actives[0] && !actives[1]) triggerEnd();
+}
+
+function triggerEnd() {
+  if(state !== 'LIVE') return;
+  state = 'END';
+  timers.forEach(t => { clearTimeout(t); clearInterval(t); });
+  
+  // --- 恢復第一個版本的經典音效 ---
+  playTone(440, 'square', 0.5, 0.05);
+  setTimeout(() => playTone(330, 'square', 0.5, 0.05), 150);
+  
+  const res = document.getElementById('res-txt');
+  res.innerHTML = mode==='vs' ? `<span style="color:var(--green)">挑戰結束</span><br>左: ${counts[0]} | 右: ${counts[1]}` : `<span style="color:var(--green)">挑戰結束</span><br><span style="font-size:120px">${counts[0]}</span> 題`;
+  document.getElementById('overlay').style.display = 'flex';
+}
+
+function resetApp() {
+  document.getElementById('overlay').style.display = 'none';
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-menu').classList.add('active');
+  state = 'IDLE';
+}
+</script>
+</body>
+</html>
